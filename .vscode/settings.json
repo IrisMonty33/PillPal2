@@ -1,0 +1,10 @@
+{
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "[prisma]": { "editor.defaultFormatter": "Prisma.prisma" },
+  "[python]": { "editor.defaultFormatter": null },
+  "typescript.preferences.importModuleSpecifier": "relative",
+  "files.exclude": { "**/dist": true, "api/src/generated": true, "**/__pycache__": true },
+  "search.exclude": { "**/dist": true, "api/src/generated": true, "**/node_modules": true, "**/package-lock.json": true },
+  "rest-client.environmentVariables": { "$shared": { "baseUrl": "http://localhost:4000/api/v1" } }
+}

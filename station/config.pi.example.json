@@ -1,0 +1,37 @@
+{
+  "api_url": "http://192.168.1.20:4000/api/v1",
+  "provisioning_key": "pillpal-provisioning-dev",
+
+  "hardware": "pi",
+  "devices": {},
+
+  "auto_dispense": true,
+  "alert_repeat_minutes": 5,
+  "dispense_timeout_seconds": 8,
+
+  "pins": {
+    "servos": [5, 6, 13, 19, 26],
+    "beams": [17, 27, 22, 23, 24],
+    "buzzers": [18],
+    "vibration": 25,
+    "pulse_reset": 20,
+    "pulse_mfio": 21
+  },
+  "motor": {
+    "mechanism": "spin",
+    "speed": 0.5,
+    "reverse": [false, false, false, false, false],
+    "jam_retries": 1,
+    "beam_active_low": true
+  },
+  "i2c": {
+    "bus": 1,
+    "scale": "0x2A",
+    "pulse": "0x55",
+    "temperature": "0x48"
+  },
+  "buzzer_hz": 4000,
+
+  "local_port": 8080,
+  "sync_seconds": 30
+}

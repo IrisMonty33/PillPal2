@@ -1,0 +1,14 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "PillPal: Start everything", "type": "npm", "script": "start", "isBackground": true, "problemMatcher": [], "group": { "kind": "build", "isDefault": true } },
+    { "label": "PillPal: First-time setup", "type": "npm", "script": "setup", "problemMatcher": [] },
+    { "label": "PillPal: Server only", "type": "npm", "script": "api", "isBackground": true, "problemMatcher": [] },
+    { "label": "PillPal: Phone app only", "type": "npm", "script": "app", "isBackground": true, "problemMatcher": [] },
+    { "label": "PillPal: Touchscreen only", "type": "npm", "script": "station", "isBackground": true, "problemMatcher": [] },
+    { "label": "PillPal: Update Wi-Fi address", "type": "npm", "script": "ip", "problemMatcher": [] },
+    { "label": "PillPal: Run tests", "type": "npm", "script": "test", "group": { "kind": "test", "isDefault": true }, "problemMatcher": [] },
+    { "label": "PillPal: Run touchscreen tests", "type": "npm", "script": "test:station", "group": "test", "problemMatcher": [] },
+    { "label": "PillPal: Open database viewer", "type": "npm", "script": "db:studio", "problemMatcher": [] }
+  ]
+}

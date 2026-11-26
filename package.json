@@ -1,0 +1,20 @@
+{
+  "name": "pillpal",
+  "version": "1.1.0",
+  "private": true,
+  "description": "PillPal: server (api/), phone app (app/) and the dispenser's Raspberry Pi program (station/) in one project.",
+  "scripts": {
+    "setup": "node scripts/pillpal.mjs setup",
+    "start": "node scripts/pillpal.mjs start",
+    "ip": "node scripts/pillpal.mjs ip",
+    "api": "npm --prefix api run dev",
+    "app": "npm --prefix app run start",
+    "station": "node scripts/pillpal.mjs station",
+    "db:deploy": "npm --prefix api run db:deploy",
+    "db:seed": "npm --prefix api run db:seed",
+    "db:studio": "npm --prefix api run db:studio",
+    "test": "npm --prefix api test",
+    "test:station": "node scripts/pillpal.mjs station-test",
+    "typecheck": "npm --prefix api run typecheck && npm --prefix app run typecheck"
+  }
+}

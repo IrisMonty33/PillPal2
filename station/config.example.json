@@ -1,0 +1,14 @@
+{
+  "api_url": "http://192.168.1.20:4000/api/v1",
+  "provisioning_key": "pillpal-provisioning-dev",
+
+  "hardware": "simulator",
+  "devices": {},
+
+  "auto_dispense": true,
+  "alert_repeat_minutes": 5,
+  "dispense_timeout_seconds": 8,
+
+  "local_port": 8080,
+  "sync_seconds": 30
+}
