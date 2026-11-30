@@ -6,12 +6,12 @@ services:
     runtime: node
     rootDir: api
     plan: free
-    buildCommand: npm install && npm run build && npx prisma migrate deploy
+    buildCommand: npm ci --include=dev && npm run build && npx prisma migrate deploy
     startCommand: npm start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
-        value: production
+        value: 24
       - key: DATABASE_URL
         sync: false # paste your Neon / Render Postgres connection string
       - key: JWT_SECRET
