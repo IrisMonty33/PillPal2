@@ -61,6 +61,20 @@ if (!parsed.success) {
   console.error(parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n'));
   process.exit(1);
 }
+if (parsed.data.NODE_ENV === 'production') {
+  const devDefaults = {
+    JWT_SECRET: 'change-me-in-production-please',
+    DEVICE_PROVISIONING_KEY: 'pillpal-provisioning-dev',
+    ADMIN_API_KEY: 'pillpal-admin-dev',
+  } as const;
+  const bad = (Object.keys(devDefaults) as (keyof typeof devDefaults)[])
+    .filter((k) => parsed.data[k] === devDefaults[k]);
+  if (!process.env.DATABASE_URL) bad.push('DATABASE_URL' as never);
+  if (bad.length) {
+    console.error(`Refusing to start in production with default/missing: ${bad.join(', ')}`);
+    process.exit(1);
+  }
+}
 
 export const config = parsed.data;
 export type Config = typeof config;
