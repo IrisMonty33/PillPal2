@@ -22,8 +22,8 @@ DEFAULT_PINS = {
     "beams": [17, 27, 22, 23, 24],  # break-beam receiver for slot 1, 2, 3, 4, 5
     "buzzers": [18],  # one or two piezo buzzers
     "vibration": 25,  # vibration motor (through a transistor!). null = not fitted
-    "pulse_reset": 20,  # MAX32664 RESET pin
-    "pulse_mfio": 21,  # MAX32664 MFIO pin
+    "pulse_reset": 4,  # MAX32664 RESET pin
+    "pulse_mfio": 5,  # MAX32664 MFIO pin
 }
 
 DEFAULT_MOTOR = {
