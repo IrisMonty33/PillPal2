@@ -4,7 +4,8 @@ Everything the station can touch in the physical world, behind one object (`Hard
 Each part can be real ("pi"), pretend ("simulator") or not fitted ("off") - see "hardware" and
 "devices" in config.json:
 
-  motors            5 servos + 5 break beams + buzzers + vibration motor      pi_gpio.py
+  motors            5 servos (on a PCA9685 servo board) + 5 break beams       pi_gpio.py + pi_i2c.py
+                    + buzzers + vibration motor
   scale             load cell on a NAU7802 amplifier                          pi_i2c.py
   pulse_oximeter    MAX30101 + MAX32664 finger sensor (heart rate, oxygen)    pi_i2c.py
   skin_temperature  MAX30205                                                  pi_i2c.py
@@ -360,7 +361,7 @@ def make_hardware(cfg: Config) -> Hardware:
 
         attempt("scale", build_scale)
 
-    # --- motors, break beams, buzzers, vibration
+    # --- motors (servos on the PCA9685 servo board), break beams, buzzers, vibration
     if hw.modes["motors"] == "simulator":
         hw.motors = SimMotors(hw.scale if isinstance(hw.scale, SimScale) else None)
         hw.alerter = SimAlerter()
@@ -368,9 +369,10 @@ def make_hardware(cfg: Config) -> Hardware:
 
         def build_motors():
             from .pi_gpio import PiAlerter, PiMotors
+            from .pi_i2c import PCA9685
 
             hw.alerter = PiAlerter(cfg.pins.get("buzzers") or [], cfg.pins.get("vibration"), cfg.buzzer_hz)
-            return PiMotors(cfg.pins, cfg.motor)
+            return PiMotors(cfg.pins, cfg.motor, PCA9685(bus(), cfg.address("servos")))
 
         hw.motors = attempt("motors", build_motors) or BrokenMotors(hw.problems.get("motors", "unknown problem"))
 

@@ -21,13 +21,13 @@ if [ ! -f "$DIR/config.json" ]; then
 fi
 
 # 2. packages
-#    gpiozero + lgpio: the Pi's pins (servos, break beams, buzzer)   - usually already installed
+#    gpiozero + lgpio: the Pi's pins (break beams, buzzer, vibration) - usually already installed
 #    bleak + bluez:    Bluetooth, for the blood pressure cuff
 #    i2c-tools:        "i2cdetect" for checking the sensor wiring
 sudo apt-get update -y
 sudo apt-get install -y python3-gpiozero python3-lgpio python3-bleak bluez i2c-tools curl
 
-# 3. I2C (scale, finger sensor, temperature) and Bluetooth (cuff)
+# 3. I2C (servo board, scale, finger sensor, temperature) and Bluetooth (cuff)
 sudo raspi-config nonint do_i2c 0 || echo "Could not switch on I2C automatically: run 'sudo raspi-config' -> Interface Options -> I2C"
 sudo rfkill unblock bluetooth || true
 sudo systemctl enable --now bluetooth || true

@@ -1,4 +1,6 @@
 """config.json: defaults, the per-part overrides, and old or wrong settings."""
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -6,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from station.config import DEFAULT_PINS, PARTS, load_config
+from station.config import DEFAULT_MOTOR, DEFAULT_PINS, PARTS, load_config
 
 
 class Config(unittest.TestCase):
@@ -24,6 +26,7 @@ class Config(unittest.TestCase):
         self.assertEqual((cfg.hardware, cfg.auto_dispense), ("simulator", True))
         self.assertEqual({part: cfg.mode(part) for part in PARTS}, {part: "simulator" for part in PARTS})
         self.assertEqual(cfg.pins, DEFAULT_PINS)
+        self.assertEqual((cfg.motor["channels"], cfg.address("servos")), ([0, 1, 2, 3, 4], 0x40))  # the servo board
 
     def test_pi_with_single_parts_overridden(self):
         cfg = self.load({"hardware": "pi", "devices": {"blood_pressure": "simulator", "scale": "off"}})
@@ -31,9 +34,21 @@ class Config(unittest.TestCase):
 
     def test_sections_keep_their_defaults_for_anything_not_mentioned(self):
         cfg = self.load({"pins": {"buzzers": 12, "vibration": None}, "motor": {"speed": 0.8, "reverse": True}, "i2c": {"temperature": "0x49"}})
-        self.assertEqual((cfg.pins["servos"], cfg.pins["buzzers"], cfg.pins["vibration"]), ([5, 6, 13, 19, 26], [12], None))
+        self.assertEqual((cfg.pins["beams"], cfg.pins["buzzers"], cfg.pins["vibration"]), ([17, 27, 22, 23, 24], [12], None))
         self.assertEqual((cfg.motor["speed"], cfg.motor["mechanism"], cfg.motor["reverse"]), (0.8, "spin", [True] * 5))
+        self.assertEqual((cfg.motor["channels"], cfg.address("servos")), ([0, 1, 2, 3, 4], 0x40))
         self.assertEqual((cfg.address("temperature"), cfg.address("scale"), cfg.address("pulse")), (0x49, 0x2A, 0x55))
+
+    def test_servo_board_settings(self):
+        cfg = self.load({"motor": {"channels": [11, 12, 13, 14, 15]}, "i2c": {"servos": "0x41"}})
+        self.assertEqual((cfg.motor["channels"], cfg.address("servos")), ([11, 12, 13, 14, 15], 0x41))
+
+    def test_a_config_from_before_the_servo_board_still_loads(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            cfg = self.load({"hardware": "pi", "pins": {"servos": [5, 6, 13, 19, 26], "beams": [17, 27, 22, 23, 24]}})
+        self.assertEqual((cfg.pins, cfg.motor["channels"]), (DEFAULT_PINS, [0, 1, 2, 3, 4]))  # the old GPIO list is dropped
+        self.assertIn('"pins" -> "servos" is no longer used', said.getvalue())
 
     def test_a_config_from_the_first_version_still_loads(self):
         old = {"api_url": "http://10.0.0.5:4000/api/v1/", "hardware": "gpio", "serial_port": "/dev/ttyACM0", "serial_baud": 115200,
@@ -51,7 +66,11 @@ class Config(unittest.TestCase):
             ({"hardware": "raspberry"}, "not valid for"),
             ({"devices": {"cuff": "pi"}}, 'unknown part "cuff"'),
             ({"devices": {"scale": "on"}}, "not valid for scale"),
-            ({"pins": {"servos": [5, 6, 13]}}, "exactly 5 pin numbers"),
+            ({"pins": {"beams": [17, 27, 22]}}, "exactly 5 pin numbers"),
+            ({"motor": {"channels": [0, 1, 2]}}, "exactly 5 different outputs"),
+            ({"motor": {"channels": [0, 1, 2, 3, 3]}}, "exactly 5 different outputs"),
+            ({"motor": {"channels": [0, 1, 2, 3, 16]}}, "each 0 to 15"),
+            ({"motor": {"channels": "0-4"}}, "exactly 5 different outputs"),
             ({"motor": {"mechanism": "iris"}}, '"spin" or "gate"'),
             ({"pins": [1, 2]}, "must be a {...} block"),
         ]
@@ -71,6 +90,7 @@ class Config(unittest.TestCase):
         pi = self.load((folder / "config.pi.example.json").read_text())
         self.assertEqual((laptop.hardware, pi.hardware, laptop.auto_dispense, pi.auto_dispense), ("simulator", "pi", True, True))
         self.assertEqual(pi.pins, DEFAULT_PINS)  # the Pi example spells out the same wiring the code defaults to
+        self.assertEqual((pi.motor, pi.i2c["servos"]), (DEFAULT_MOTOR, "0x40"))
 
 
 if __name__ == "__main__":

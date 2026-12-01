@@ -1,16 +1,17 @@
 """
-The three chips on the Raspberry Pi's I2C wires (GPIO2 = SDA, GPIO3 = SCL, bus 1):
+The four chips on the Raspberry Pi's I2C wires (GPIO2 = SDA, GPIO3 = SCL, bus 1):
 
   NAU7802   0x2A   24-bit amplifier for the load cell (the scale)
   MAX32664  0x55   "sensor hub" that runs the MAX30101 finger sensor and works out heart rate + SpO2
   MAX30205  0x48   skin temperature
+  PCA9685   0x40   the servo board: makes the pulses for the five servos (it also answers on 0x70)
 
 Standard library only: Linux lets a program talk I2C by opening /dev/i2c-1.
 
 NOT YET TRIED ON THE REAL CHIPS. The register sequences follow the manufacturers' datasheets and
-SparkFun's open-source drivers for the same chips (Qwiic Scale NAU7802 and Bio Sensor Hub),
-and tests/test_i2c.py checks them against pretend chips - but the first run on the Pi should go
-through `python3 -m station.tools check` (see docs/HARDWARE.md).
+SparkFun's and Adafruit's open-source drivers for the same chips (Qwiic Scale NAU7802, Bio Sensor
+Hub, PCA9685), and tests/test_i2c.py checks them against pretend chips - but the first run on the
+Pi should go through `python3 -m station.tools check` (see docs/HARDWARE.md).
 """
 from __future__ import annotations
 
@@ -332,3 +333,77 @@ class MAX30205:
 
     def close(self) -> None:
         pass
+
+
+# ============================================================================ PCA9685 (servo board)
+class PCA9685:
+    """
+    16 outputs, each repeating one pulse 50 times a second. The length of that pulse is what a servo
+    listens to: for a continuous-rotation servo 1.5 ms means "stand still", and a shorter or longer
+    pulse means "turn" one way or the other - faster the further it is from 1.5 ms.
+
+    The chip makes the pulses by itself, so their timing is exact however busy the Pi is. The other
+    side of that: an output keeps pulsing until it is told to stop, even when this program is no
+    longer running. So begin() starts by switching every output off, all_off() does the same on the
+    way out, and every message to the chip is tried three times before giving up.
+    """
+
+    MODE1, MODE2, FIRST_OUTPUT, ALL_OUTPUTS_OFF, PRESCALE = 0x00, 0x01, 0x06, 0xFD, 0xFE  # registers
+    ALLCALL, SLEEP, AUTO_INCREMENT, RESTART = 0x01, 0x10, 0x20, 0x80  # bits of MODE1
+    TOTEM_POLE = 0x04  # MODE2: an output drives its wire both high and low (what a servo's signal wire expects)
+    FULL_OFF = 0x10  # written to the last of an output's four registers: no pulses at all
+    CLOCK_HZ = 25_000_000  # the chip's own clock. One pulse cycle is 4096 steps of (prescale + 1) clock ticks each
+
+    def __init__(self, bus, address: int = 0x40, pulses_per_second: int = 50):
+        self.bus, self.address, self.ready = bus, address, False
+        self.prescale = round(self.CLOCK_HZ / 4096 / pulses_per_second) - 1  # 121
+        self.step_us = (self.prescale + 1) * 1_000_000 / self.CLOCK_HZ  # 4.88 millionths of a second
+
+    def _try(self, exchange: Callable[[], bytes | None]) -> bytes | None:
+        """One I2C exchange, tried up to three times: a motor starting up can disturb the wires for an instant."""
+        for _ in range(3):
+            try:
+                return exchange()
+            except HardwareError as e:
+                problem = e
+                time.sleep(0.005)
+        raise HardwareError(f"The servo board (PCA9685) {'stopped answering' if self.ready else 'was not found'}: {problem}")
+
+    def _write(self, register: int, *values: int) -> None:
+        self._try(lambda: self.bus.write(self.address, [register, *values]))
+
+    def _output(self, channel: int) -> int:
+        """Where the four registers of one output start: on (2 bytes), off (2 bytes)."""
+        if channel not in range(16):
+            raise HardwareError(f"The servo board (PCA9685) has outputs 0 to 15 - there is no output {channel}")
+        return self.FIRST_OUTPUT + 4 * channel
+
+    def begin(self) -> None:
+        """Every output off, then wake the chip and set it to 50 pulses a second."""
+        self.all_off()  # before anything else: a servo that an earlier run left turning stops here
+        self._write(self.MODE2, self.TOTEM_POLE)
+        self._write(self.MODE1, self.SLEEP | self.AUTO_INCREMENT | self.ALLCALL)  # the pulse rate can only be set while it sleeps
+        self._write(self.PRESCALE, self.prescale)
+        self._write(self.MODE1, self.AUTO_INCREMENT | self.ALLCALL)  # wake up
+        time.sleep(0.005)  # its clock needs a moment to start
+        self._write(self.MODE1, self.RESTART | self.AUTO_INCREMENT | self.ALLCALL)  # clears the chip's "I was asleep" flag
+        self.ready = True
+
+    def set_pulse(self, channel: int, microseconds: float) -> None:
+        """Repeat a pulse of this length on one output, until off() or the next set_pulse()."""
+        first = self._output(channel)
+        steps = max(1, min(4095, round(microseconds / self.step_us)))
+        with self.bus.lock:
+            mode = self._try(lambda: self.bus.read_register(self.address, self.MODE1))[0]
+            if mode & (self.SLEEP | self.AUTO_INCREMENT) != self.AUTO_INCREMENT:
+                self.begin()  # the board lost power since begin(): it comes back asleep, with its settings gone
+            # The pulse starts at step 0 and ends at step `steps`. All four registers travel in one message
+            # (that is what AUTO_INCREMENT is for), so the chip goes from the old pulse to the new one in one go.
+            self._write(first, 0, 0, steps & 0xFF, steps >> 8)
+
+    def off(self, channel: int) -> None:
+        """No pulses at all on one output: its wire stays low and a continuous-rotation servo stops dead."""
+        self._write(self._output(channel) + 3, self.FULL_OFF)
+
+    def all_off(self) -> None:
+        self._write(self.ALL_OUTPUTS_OFF, self.FULL_OFF)

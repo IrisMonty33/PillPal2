@@ -17,9 +17,9 @@ MODES = ("simulator", "pi", "off")
 # Which Raspberry Pi pin each wire goes to. These are GPIO numbers ("BCM"), not the physical
 # pin positions - docs/HARDWARE.md has the table with both. Change them here (in config.json,
 # under "pins") if you wire things differently.
+# The servos are not in this list: they plug into the PCA9685 servo board ("channels" below).
 DEFAULT_PINS = {
-    "servos": [5, 6, 13, 19, 26],  # signal wire of the servo for slot 1, 2, 3, 4, 5
-    "beams": [17, 27, 22, 23, 24],  # break-beam receiver for slot 1..5
+    "beams": [17, 27, 22, 23, 24],  # break-beam receiver for slot 1, 2, 3, 4, 5
     "buzzers": [18],  # one or two piezo buzzers
     "vibration": 25,  # vibration motor (through a transistor!). null = not fitted
     "pulse_reset": 20,  # MAX32664 RESET pin
@@ -27,6 +27,8 @@ DEFAULT_PINS = {
 }
 
 DEFAULT_MOTOR = {
+    # Which output of the PCA9685 servo board (numbered 0-15 on the board) the servo for slot 1, 2, 3, 4, 5 is plugged into.
+    "channels": [0, 1, 2, 3, 4],
     # "spin": turn the servo until the break beam has counted the pills (default).
     # "gate": open - wait - close, once per pill (for an iris / trapdoor mechanism).
     "mechanism": "spin",
@@ -42,6 +44,7 @@ DEFAULT_MOTOR = {
 
 DEFAULT_I2C = {
     "bus": 1,  # /dev/i2c-1 = GPIO2 (SDA) and GPIO3 (SCL)
+    "servos": "0x40",  # PCA9685 servo board (0x40 unless its address pads have been soldered)
     "scale": "0x2A",  # NAU7802
     "pulse": "0x55",  # MAX32664
     "temperature": "0x48",  # MAX30205 (0x48-0x4F depending on its address pads)
@@ -144,9 +147,14 @@ def load_config() -> Config:
         if part not in PARTS:
             raise SystemExit(f'config.json: "devices" has an unknown part "{part}". Parts are: {", ".join(PARTS)}.')
         cfg.mode(part)  # validates the value
-    for key in ("servos", "beams"):
-        if len(cfg.pins.get(key) or []) != 5:
-            raise SystemExit(f'config.json: "pins" -> "{key}" needs exactly 5 pin numbers (one per slot).')
+    if cfg.pins.pop("servos", None) is not None:  # a config.json from when the servos were wired straight to the Pi
+        print('config.json: "pins" -> "servos" is no longer used - you can delete that line. The servos plug into the '
+              'PCA9685 servo board now; which output each one is on is set in "motor" -> "channels".')
+    if len(cfg.pins.get("beams") or []) != 5:
+        raise SystemExit('config.json: "pins" -> "beams" needs exactly 5 pin numbers (one per slot).')
+    channels = cfg.motor.get("channels")
+    if not (isinstance(channels, list) and len(channels) == 5 and all(isinstance(c, int) and 0 <= c <= 15 for c in channels) and len(set(channels)) == 5):
+        raise SystemExit('config.json: "motor" -> "channels" needs exactly 5 different outputs of the servo board, each 0 to 15 (one per slot).')
     if isinstance(cfg.pins.get("buzzers"), int):
         cfg.pins["buzzers"] = [cfg.pins["buzzers"]]
     if cfg.motor.get("mechanism") not in ("spin", "gate"):

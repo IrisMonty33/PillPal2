@@ -7,7 +7,7 @@ One project, three programs that work together:
                                              ├──▶  api/   server + database (Node, Express, Prisma, PostgreSQL)
  station/  the dispenser's Raspberry Pi     ─┘            schedules doses, stores vitals, sends alerts, keeps the history
            ├─▶ touchscreen
-           ├─▶ pills:  5 servos + break beams, buzzer, scale          (wired straight to the Pi - no Arduino)
+           ├─▶ pills:  5 servos + break beams, buzzer, scale          (all driven by the Pi - no Arduino)
            └─▶ vitals: finger sensor (heart rate, oxygen), skin temperature, Bluetooth blood pressure cuff
 ```
 
