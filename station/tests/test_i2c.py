@@ -1,12 +1,12 @@
-"""The I2C drivers (scale amplifier, finger-sensor hub, temperature sensor) against pretend chips."""
+"""The I2C drivers (scale amplifier, finger-sensor hub, temperature sensor, servo board) against pretend chips."""
 import tempfile
 import unittest
 from pathlib import Path
 
 from station.hardware import HardwareError
-from station.pi_i2c import MAX30205, NAU7802, I2CBus, PulseOximeter, Scale, parse_pulse_samples
+from station.pi_i2c import MAX30205, NAU7802, PCA9685, I2CBus, PulseOximeter, Scale, parse_pulse_samples
 
-from .fakes import FakeBus, FakeMAX30205, FakeMAX32664, FakeNAU7802
+from .fakes import FakeBus, FakeMAX30205, FakeMAX32664, FakeNAU7802, FakePCA9685
 
 
 class Nau7802(unittest.TestCase):
@@ -161,6 +161,94 @@ class Temperature(unittest.TestCase):
     def test_missing_sensor_is_explained(self):
         with self.assertRaisesRegex(HardwareError, "MAX30205.*not found"):
             MAX30205(FakeBus()).read_celsius()
+
+
+class ServoBoard(unittest.TestCase):
+    def setUp(self):
+        self.chip = FakePCA9685()
+        self.bus = FakeBus(servos=self.chip)
+        self.board = PCA9685(self.bus)
+
+    def outputs(self):
+        return [self.chip.pulse_us(output) for output in range(16)]
+
+    def test_begin_wakes_the_chip_at_50_pulses_a_second_with_every_output_off(self):
+        self.board.begin()
+        r = self.chip.registers
+        self.assertEqual(r[0xFE], 121)  # 25 MHz / 4096 steps / 50 pulses a second, minus 1
+        self.assertEqual(r[0x00], 0x21)  # awake, with AUTO_INCREMENT on
+        self.assertEqual(r[0x01], 0x04)  # outputs drive high and low
+        self.assertEqual((self.outputs(), self.chip.history), ([None] * 16, []))  # nothing moved on the way there
+
+    def test_pulse_lengths(self):
+        self.board.begin()
+        for microseconds in (1000, 1250, 1500, 1750, 2000):
+            self.board.set_pulse(3, microseconds)
+            self.assertAlmostEqual(self.chip.pulse_us(3), microseconds, delta=2.5)  # the chip counts in steps of 4.88
+        self.assertEqual([output for output, pulse in enumerate(self.outputs()) if pulse is not None], [3])
+        self.board.off(3)
+        self.assertEqual(self.outputs(), [None] * 16)
+
+    def test_begin_stops_a_servo_that_an_earlier_run_left_turning(self):
+        self.board.begin()
+        self.board.set_pulse(0, 1750)  # ...and then the program crashed: the chip carries on by itself
+        self.board.set_pulse(4, 1250)
+        self.chip.history.clear()
+        PCA9685(self.bus).begin()  # the station starts again
+        self.assertEqual(self.outputs(), [None] * 16)
+        self.assertEqual(self.chip.history, [(0, None), (4, None)])  # straight to off, before anything else
+
+    def test_begin_takes_over_a_chip_that_another_program_set_up_differently(self):
+        self.chip.registers[0x00:0x02] = [0x00, 0x10]  # awake, no AUTO_INCREMENT, outputs upside down
+        self.chip.registers[0xFE] = 0x03  # 1526 pulses a second
+        self.board.begin()
+        r = self.chip.registers
+        self.assertEqual((r[0xFE], r[0x00], r[0x01]), (121, 0x21, 0x04))
+        self.board.set_pulse(5, 1500)
+        self.assertAlmostEqual(self.chip.pulse_us(5), 1500, delta=2.5)
+
+    def test_all_off(self):
+        self.board.begin()
+        for output in (0, 7, 15):
+            self.board.set_pulse(output, 1750)
+        self.board.all_off()
+        self.assertEqual(self.outputs(), [None] * 16)
+
+    def test_sets_itself_up_again_after_losing_power(self):
+        self.board.begin()
+        self.chip.power_up()  # unplugged and plugged back in: asleep, its settings gone
+        self.board.set_pulse(1, 1750)
+        self.assertAlmostEqual(self.chip.pulse_us(1), 1750, delta=2.5)
+
+    def test_a_disturbed_message_is_sent_again(self):
+        self.board.begin()
+        self.board.set_pulse(2, 1750)
+        real, glitches = self.bus.write, [HardwareError("glitch")] * 2
+
+        def flaky(address, data):
+            if glitches:
+                raise glitches.pop()
+            real(address, data)
+
+        self.bus.write = flaky
+        self.board.off(2)  # the third attempt gets through
+        self.assertIsNone(self.chip.pulse_us(2))
+        glitches.extend([HardwareError("no answer")] * 3)
+        with self.assertRaisesRegex(HardwareError, "PCA9685.*stopped answering: no answer"):
+            self.board.off(2)
+
+    def test_missing_chip_is_explained(self):
+        with self.assertRaisesRegex(HardwareError, "PCA9685.*not found"):
+            PCA9685(FakeBus()).begin()
+
+    def test_there_are_only_outputs_0_to_15(self):
+        self.board.begin()
+        for output in (16, -1):
+            with self.assertRaisesRegex(HardwareError, "no output"):
+                self.board.set_pulse(output, 1500)
+            with self.assertRaisesRegex(HardwareError, "no output"):
+                self.board.off(output)
+        self.assertEqual(self.chip.history, [])
 
 
 class RealBus(unittest.TestCase):

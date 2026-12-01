@@ -5,14 +5,15 @@ The program that runs on the dispenser itself. It connects to the PillPal server
 reports everything back so the phone app and caregivers stay up to date.
 
 ```
- PillPal server  ◀── sync every 30 s ──▶  station (Python, this folder)  ──▶  5 servos + break beams, buzzer, vibration
+ PillPal server  ◀── sync every 30 s ──▶  station (Python, this folder)  ──▶  5 servos (on a PCA9685 board) + break beams, buzzer, vibration
  (api/)                                        │        │                      scale (NAU7802 + load cell)
                                                │        └── vitals ──────────▶ finger sensor (MAX30101 + MAX32664)
                                                ▼                               skin temperature (MAX30205)
                                    touchscreen page (Chromium full-screen)     blood pressure cuff (A&D UA-651BLE, Bluetooth)
 ```
 
-Everything is wired straight to the Pi – there is no Arduino. Wiring table and first power-up:
+Everything is driven by the Pi – there is no Arduino (the servos plug into a PCA9685 servo board on the Pi's I2C
+wires). Wiring tables and first power-up:
 **[docs/HARDWARE.md](../docs/HARDWARE.md)**.
 
 ## What the touchscreen does
@@ -95,9 +96,9 @@ The pairing with the app (`~/.pillpal`) is kept.
 | `auto_dispense` | `true` = drop the pills at the scheduled time, then wait for "I took them". `false` = beep and wait for a tap on Dispense |
 | `alert_repeat_minutes` | Beep again this often while a dose is waiting |
 | `dispense_timeout_seconds` | Give up on a pill if it has not passed the break beam in this time |
-| `pins` | Which GPIO pin each wire is on (`servos`, `beams`, `buzzers`, `vibration`, `pulse_reset`, `pulse_mfio`) |
-| `motor` | `mechanism` (`spin`/`gate`), `speed`, `reverse`, `jam_retries`, … – see docs/HARDWARE.md |
-| `i2c` | Bus number and the chips' addresses (`scale` 0x2A, `pulse` 0x55, `temperature` 0x48) |
+| `pins` | Which GPIO pin each wire is on (`beams`, `buzzers`, `vibration`, `pulse_reset`, `pulse_mfio`) |
+| `motor` | `channels` (which output of the servo board each slot's servo is plugged into), `mechanism` (`spin`/`gate`), `speed`, `reverse`, `jam_retries`, … – see docs/HARDWARE.md |
+| `i2c` | Bus number and the chips' addresses (`servos` 0x40, `scale` 0x2A, `pulse` 0x55, `temperature` 0x48) |
 | `buzzer_hz` | Pitch of the beep (4000) |
 | `local_port` / `sync_seconds` | Port of the touchscreen page (8080) / how often to sync (30) |
 
@@ -114,8 +115,8 @@ station/
   core.py       the brain: sync loop, "is a dose due?", dispensing, commands from the app, what the screen shows
   vitals.py     the "Check vitals" flow, saving readings, the latest values, out-of-range limits
   hardware.py   one object for all the parts + the pretend versions of each
-  pi_gpio.py    real: servos, break beams, buzzer, vibration (gpiozero)
-  pi_i2c.py     real: scale (NAU7802), finger sensor (MAX32664 + MAX30101), temperature (MAX30205)
+  pi_gpio.py    real: servos (through the servo board), break beams, buzzer, vibration (gpiozero)
+  pi_i2c.py     real: servo board (PCA9685), scale (NAU7802), finger sensor (MAX32664 + MAX30101), temperature (MAX30205)
   cuff.py       real: A&D UA-651BLE blood pressure cuff over Bluetooth (bleak)
   tools.py      python3 -m station.tools …  try one part at a time
   server.py     serves the touchscreen page + its small JSON API on localhost

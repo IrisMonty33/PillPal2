@@ -33,6 +33,7 @@ from .hardware import BrokenMotors, HardwareError, SimMotors, make_hardware
 
 KNOWN_CHIPS = {0x2A: "NAU7802 (scale amplifier)", 0x55: "MAX32664 (finger sensor hub)", 0x57: "MAX30101 on its own (PillPal expects it behind a MAX32664 hub at 0x55)"}
 KNOWN_CHIPS.update({a: "MAX30205 (temperature) - or another chip in the 0x48-0x4F range" for a in range(0x48, 0x50)})
+KNOWN_CHIPS.update({0x40: "PCA9685 (servo board)", 0x70: "PCA9685 again - the servo board also answers on this second address (normal)"})
 
 
 def station_is_running(port: int) -> bool:
@@ -61,7 +62,7 @@ def cmd_check(cfg, hw, args) -> int:
             if problem or mode == "off":
                 pass
             elif part == "motors":
-                detail = "5 servos, 5 break beams, buzzer ready" if mode == "pi" else "pretend motors"
+                detail = "servo board answers, 5 break beams, buzzer ready" if mode == "pi" else "pretend motors"
             elif part == "scale":
                 counts = hw.scale.read_counts() if hasattr(hw.scale, "read_counts") else None
                 grams = hw.scale.read_grams()
@@ -92,7 +93,7 @@ def cmd_i2c(cfg, hw, args) -> int:
         print(f"  0x{address:02X}  {KNOWN_CHIPS.get(address, 'unknown')}")
     if not found:
         print("  none - check the SDA (GPIO2) / SCL (GPIO3) wires, 3.3 V and ground")
-    expected = {"scale": cfg.address("scale"), "finger sensor": cfg.address("pulse"), "temperature": cfg.address("temperature")}
+    expected = {"servo board": cfg.address("servos"), "scale": cfg.address("scale"), "finger sensor": cfg.address("pulse"), "temperature": cfg.address("temperature")}
     for name, address in expected.items():
         if address not in found:
             print(f"  missing: {name} (expected at 0x{address:02X})")

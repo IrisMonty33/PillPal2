@@ -2,17 +2,22 @@
 The parts wired to the Raspberry Pi's GPIO pins, driven with gpiozero (already installed on
 Raspberry Pi OS; on the Pi 5 it uses the "lgpio" backend):
 
-  5 x FS90R continuous-rotation servo   one per slot; turns to release pills
   5 x IR break beam                      one per slot; "sees" each pill fall and counts it
   PS1240 piezo buzzer(s)                 needs a tone (a square wave), not just on/off
   vibration motor                        on/off, through a transistor
   MAX32664 RESET + MFIO                  the two extra wires of the finger-sensor hub
 
-Pin numbers come from config.json ("pins"), in GPIO/BCM numbering - docs/HARDWARE.md has the wiring table.
+and the part that works together with the break beams but is NOT on a GPIO pin:
+
+  5 x FS90R continuous-rotation servo   one per slot; turns to release pills. They plug into the
+                                         PCA9685 servo board, which the Pi talks to over I2C (pi_i2c.py)
+
+Pin numbers come from config.json ("pins"), in GPIO/BCM numbering; which output of the servo board
+each servo is on comes from "motor" -> "channels". docs/HARDWARE.md has the wiring tables.
 
 NOT YET TRIED ON THE REAL PARTS. tests/test_gpio.py runs this file against gpiozero's pretend
-pins, which proves the logic (counting, timeouts, retries) but not the mechanics. Use
-`python3 -m station.tools motor 1`, `beams` and `dispense 1` to try each part on the Pi.
+pins and a pretend servo board, which proves the logic (counting, timeouts, retries) but not the
+mechanics. Use `python3 -m station.tools motor 1`, `beams` and `dispense 1` to try each part on the Pi.
 """
 from __future__ import annotations
 
@@ -28,9 +33,6 @@ def _gpiozero():
         import gpiozero
     except ImportError:
         raise HardwareError("gpiozero is missing. Run:  sudo apt install python3-gpiozero python3-lgpio") from None
-    # gpiozero suggests the "pigpio" backend for steadier servo pulses, but pigpio does not work on a Pi 5.
-    # For continuous-rotation servos a little jitter only changes the speed slightly, so the hint is noise.
-    warnings.filterwarnings("ignore", category=gpiozero.PWMSoftwareFallback)
     warnings.filterwarnings("ignore", category=gpiozero.PinFactoryFallback)  # its "trying the next backend" chatter
     return gpiozero
 
@@ -70,17 +72,22 @@ class PillCounter:
 
 class PiMotors:
     MAX_RUN_SECONDS = 60  # no dispense may keep a motor running longer than this, whatever happens
+    # What an FS90R listens to: a 1.5 ms pulse = stand still; full speed is 0.5 ms shorter (one way) or longer (the other).
+    STILL_US, FULL_SPEED_US = 1500, 500
 
-    def __init__(self, pins: dict, motor: dict):
+    def __init__(self, pins: dict, motor: dict, servo_board):
         gz = _gpiozero()
         self.motor = motor
         self.speed = max(0.1, min(1.0, float(motor.get("speed", 0.5))))
+        self.board = servo_board  # the PCA9685 (pi_i2c.py)
+        self.channels = dict(zip(range(1, 6), motor["channels"]))  # slot -> the board output its servo is plugged into
+        self._closed = False
+        self._lock = threading.RLock()  # so that close() and a servo being started never overlap
+        self.board.begin()  # every output off: nothing turns until we ask (and anything an earlier run left turning stops)
         active_low = bool(motor.get("beam_active_low", True))
         min_gap = float(motor.get("min_gap_ms", 60)) / 1000
-        self.servos, self.beams, self.counters = {}, {}, {}
+        self.beams, self.counters = {}, {}
         for slot in range(1, 6):
-            # initial_value=None: send no pulses, so the servo stays still until we ask it to move.
-            self.servos[slot] = gz.Servo(pins["servos"][slot - 1], initial_value=None)
             # pull_up=True: the pin rests HIGH and the receiver pulls it LOW while the beam is blocked.
             beam = gz.DigitalInputDevice(pins["beams"][slot - 1], pull_up=active_low)
             counter = PillCounter(min_gap)
@@ -92,13 +99,16 @@ class PiMotors:
         """direction +1 = the way that releases pills, -1 = backwards."""
         if self.motor.get("reverse", [False] * 5)[slot - 1]:
             direction = -direction
-        self.servos[slot].value = self.speed * direction
+        with self._lock:
+            if self._closed:  # the servo board keeps pulsing by itself: never start a servo that nobody will be there to stop
+                raise HardwareError("The motors are switched off (the station is shutting down)")
+            self.board.set_pulse(self.channels[slot], self.STILL_US + self.FULL_SPEED_US * self.speed * direction)
 
     def _stop(self, slot: int) -> None:
-        self.servos[slot].value = None  # no pulses at all: a continuous servo then stops dead
+        self.board.off(self.channels[slot])  # no pulses at all: a continuous servo then stops dead
 
     def _check(self, slot: int) -> None:
-        if slot not in self.servos:
+        if slot not in self.channels:
             raise HardwareError(f"There is no slot {slot}")
 
     def beam_blocked(self, slot: int) -> bool:
@@ -111,13 +121,18 @@ class PiMotors:
         counter.reset()
         counter.active = True
         try:
-            if self.motor.get("mechanism") == "gate":
-                self._gate(slot, quantity)
-            else:
-                self._spin(slot, quantity, timeout_s)
+            try:
+                if self.motor.get("mechanism") == "gate":
+                    self._gate(slot, quantity)
+                else:
+                    self._spin(slot, quantity, timeout_s)
+            finally:
+                self._stop(slot)
+                time.sleep(0.3)  # a pill that was already falling still gets counted
+        except HardwareError as e:
+            e.counted = counter.count  # whatever went wrong (jam, empty, the servo board), say how many pills did fall
+            raise
         finally:
-            self._stop(slot)
-            time.sleep(0.3)  # a pill that was already falling still gets counted
             counter.active = False
         return counter.count
 
@@ -180,10 +195,13 @@ class PiMotors:
             self._stop(slot)
 
     def close(self) -> None:
-        for slot in self.servos:
-            self._stop(slot)
-        for device in (*self.servos.values(), *self.beams.values()):
-            device.close()
+        try:
+            with self._lock:
+                self._closed = True
+                self.board.all_off()  # left alone, the servo board would go on pulsing after this program has gone
+        finally:
+            for beam in self.beams.values():
+                beam.close()
 
 
 class PiAlerter:

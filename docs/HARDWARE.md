@@ -1,12 +1,14 @@
 # Hardware guide – wiring and first power-up
 
-Everything plugs straight into the **Raspberry Pi 5**. There is no Arduino.
+Everything is driven by the **Raspberry Pi 5**. There is no Arduino. The five servos plug into a **PCA9685 servo
+board**, which the Pi controls over the same two I2C wires as the sensors.
 
 ```
                          ┌────────────── Raspberry Pi 5 ──────────────┐
- 5 servos (FS90R) ◀──────┤ GPIO pins                    I2C wires     ├──▶ NAU7802 ── load cell   (scale)
- 5 break beams   ───────▶┤ (one wire each)              (SDA + SCL,   ├──▶ MAX32664 + MAX30101   (heart rate, oxygen)
- buzzer, vibration ◀─────┤                               shared)      ├──▶ MAX30205              (skin temperature)
+ 5 break beams   ───────▶┤ GPIO pins                    I2C wires     ├──▶ PCA9685 ── 5 servos (FS90R)
+ buzzer, vibration ◀─────┤ (one wire each)              (SDA + SCL,   ├──▶ NAU7802 ── load cell   (scale)
+                         │                               shared)      ├──▶ MAX32664 + MAX30101   (heart rate, oxygen)
+                         │                                            ├──▶ MAX30205              (skin temperature)
                          │                              Bluetooth     ├ ⌁  A&D UA-651BLE         (blood pressure cuff)
  Touch Display 2 ◀───────┤ DSI ribbon                                 │
                          └────────────────────────────────────────────┘
@@ -25,11 +27,6 @@ pin, change the number in `station/config.json` under `"pins"` – nothing else.
 
 | Part | Its wire | Pi GPIO | Physical pin | Notes |
 |---|---|---|---|---|
-| Servo, slot 1 | signal (orange/yellow) | GPIO 5 | 29 | |
-| Servo, slot 2 | signal | GPIO 6 | 31 | |
-| Servo, slot 3 | signal | GPIO 13 | 33 | |
-| Servo, slot 4 | signal | GPIO 19 | 35 | |
-| Servo, slot 5 | signal | GPIO 26 | 37 | |
 | Break beam receiver, slot 1 | signal (white) | GPIO 17 | 11 | |
 | Break beam receiver, slot 2 | signal | GPIO 27 | 13 | |
 | Break beam receiver, slot 3 | signal | GPIO 22 | 15 | |
@@ -39,18 +36,42 @@ pin, change the number in `station/config.json` under `"pins"` – nothing else.
 | Vibration motor | transistor's input | GPIO 25 | 22 | **through a transistor**, never straight from the pin |
 | MAX32664 (finger sensor) | RESET / RST | GPIO 20 | 38 | |
 | MAX32664 (finger sensor) | MFIO | GPIO 21 | 40 | |
-| NAU7802, MAX32664, MAX30205 | SDA | GPIO 2 | 3 | all three share these two wires |
-| NAU7802, MAX32664, MAX30205 | SCL | GPIO 3 | 5 | |
-| NAU7802, MAX32664, MAX30205 | power | 3.3 V | 1 or 17 | **3.3 V, not 5 V** |
+| PCA9685, NAU7802, MAX32664, MAX30205 | SDA | GPIO 2 | 3 | all four share these two wires |
+| PCA9685, NAU7802, MAX32664, MAX30205 | SCL | GPIO 3 | 5 | |
+| PCA9685 (its **VCC** pin), NAU7802, MAX32664, MAX30205 | power | 3.3 V | 1 or 17 | **3.3 V, not 5 V** |
 | everything | ground | GND | 9, 14, 20, 25, 30, 34 or 39 | |
+
+The servos are not in this table: no servo wire goes to the Pi any more. (GPIO 5, 6, 13, 19 and 26, which carried
+the servo signals in the first version, are free.)
+
+### The servo board (PCA9685)
+
+| On the board | Goes to | Notes |
+|---|---|---|
+| SDA, SCL | Pi GPIO 2 (pin 3), GPIO 3 (pin 5) | the same two wires as the sensor boards |
+| VCC | Pi 3.3 V (pin 1 or 17) | powers the chip only. **3.3 V, not 5 V** (rule 3 below) |
+| GND | a Pi ground pin | |
+| V+ and GND on the screw terminal | UBEC +5 V and UBEC ground | powers the servos (rule 1 below). Nothing on the Pi connects to V+ |
+| OE | nothing | leave it unconnected |
+| Output **0** | servo, slot 1 | follow the board's labels: brown/black wire on GND, red on V+, orange/yellow on PWM |
+| Output **1** | servo, slot 2 | |
+| Output **2** | servo, slot 3 | |
+| Output **3** | servo, slot 4 | |
+| Output **4** | servo, slot 5 | |
+
+A servo in a different output? List the outputs in slot order in `station/config.json` under `"motor"` → `"channels"`
+(default `[0, 1, 2, 3, 4]`). The board answers at I2C address `0x40` unless its address pads have been soldered – then
+put its address under `"i2c"` → `"servos"`.
 
 ### Power – the four rules
 
-1. **Servos get their 5 V from the UBEC, not from the Pi.** Red wires → UBEC +5 V, brown/black wires → UBEC ground.
+1. **Servos get their 5 V from the UBEC, not from the Pi.** UBEC +5 V → the servo board's **V+** screw terminal,
+   UBEC ground → the terminal's **GND**; the board passes that power on to every servo plug.
    A stalled servo pulls far more current than the Pi's pins can give.
-2. **Join the grounds.** UBEC ground must also connect to a Pi ground pin, or the servo signal means nothing.
-3. **The three I2C boards run on 3.3 V (pin 1).** Many breakout boards pull the SDA/SCL wires up to whatever
-   voltage they are powered from; 5 V on those wires can damage the Pi.
+2. **Join the grounds.** The servo board's GND pin must also connect to a Pi ground pin (the board joins it to the
+   UBEC ground), or the Pi and the board cannot understand each other.
+3. **The four I2C boards run on 3.3 V (pin 1)** – on the servo board that is the **VCC** pin, not V+. Many breakout
+   boards pull the SDA/SCL wires up to whatever voltage they are powered from; 5 V on those wires can damage the Pi.
 4. **The vibration motor needs a transistor** (for example a 2N2222 with a 1 kΩ resistor on its base and a diode
    across the motor). The pin only switches the transistor.
 
@@ -82,8 +103,8 @@ cd ~/station
 
 | # | Command | What you should see | If not |
 |---|---|---|---|
-| 1 | `python3 -m station.tools i2c` | three lines: `0x2A NAU7802`, `0x48 MAX30205`, `0x55 MAX32664` | A missing line = that board's power, ground, SDA or SCL. `0x57` instead of `0x55` means the finger sensor is a bare MAX30101 without the MAX32664 hub – tell Alan, the driver is for the hub. A temperature board at another address (0x49…0x4F): put that under `"i2c"` → `"temperature"`. |
-| 2 | `python3 -m station.tools motor 1` (then 2…5) | that slot's servo turns for one second, then stops completely | Nothing: servo power/ground (rule 1 and 2), or the signal wire is on another pin. Wrong way round: set that slot to `true` in `"motor"` → `"reverse"`. Creeps when it should be still: it should not (the pulses stop entirely) – check the wiring. |
+| 1 | `python3 -m station.tools i2c` | five lines: `0x2A NAU7802`, `0x40 PCA9685`, `0x48 MAX30205`, `0x55 MAX32664`, and `0x70 PCA9685 again` (the servo board answers on two addresses) | A missing line = that board's power, ground, SDA or SCL. `0x57` instead of `0x55` means the finger sensor is a bare MAX30101 without the MAX32664 hub – tell Alan, the driver is for the hub. A temperature board at another address (0x49…0x4F): put that under `"i2c"` → `"temperature"`. |
+| 2 | `python3 -m station.tools motor 1` (then 2…5) | that slot's servo turns for one second, then stops completely | `was not found`: the servo board's four wires to the Pi (step 1). Nothing moves: the UBEC on the board's screw terminal (rule 1), or the servo's plug is the wrong way round. Nothing moves or another slot's servo turns: the plug sits in a different output than `"motor"` → `"channels"` says. Wrong way round: set that slot to `true` in `"motor"` → `"reverse"`. Creeps when it should be still: it should not (the pulses stop entirely) – check the wiring. |
 | 3 | `python3 -m station.tools beams` | each slot shows `clear 0`; pass a finger through a beam and it flips to `BLOCKED` and its count goes up by one | All `BLOCKED` at rest: the emitter is not lit/aimed, or your receivers work the other way round → `"beam_active_low": false`. Counts by 2 per pass: raise `"min_gap_ms"`. |
 | 4 | `python3 -m station.tools dispense 1` (load a few pills first) | `Done: the break beam counted 1 pill(s).` | `no pill detected (jam or empty)`: the pill did not pass the beam – mechanics, direction, or `"speed"`. Counted 2: slow it down (`"speed": 0.3`). |
 | 5 | `python3 -m station.tools buzz` | two seconds of beeping and buzzing | Clicks instead of a tone: fine for a test, try `"buzzer_hz": 2000`. Silence: buzzer between its GPIO pin and ground. |
@@ -118,6 +139,7 @@ For each pill it turns that slot's servo until the break beam sees a pill fall, 
 
 | Setting (`"motor"` in config.json) | Default | Meaning |
 |---|---|---|
+| `channels` | `[0, 1, 2, 3, 4]` | which output of the servo board the servo of slot 1…5 is plugged into |
 | `mechanism` | `"spin"` | `"spin"`: keep turning until the beam has counted the pills. `"gate"`: open – wait – close, once per pill (for an iris or trapdoor: `gate_open_seconds`, `gate_hold_seconds`, `gate_close_seconds`) |
 | `speed` | `0.5` | 0.1 (slow) … 1.0 (fast) |
 | `reverse` | all `false` | per slot: `true` turns that servo the other way |
@@ -127,6 +149,11 @@ For each pill it turns that slot's servo until the break beam sees a pill fall, 
 
 If more pills fall than were asked for, the count is still reported truthfully and the screen says
 "Check the tray: 2 came out, 1 expected".
+
+The servo board keeps repeating the last pulse it was given **by itself** – it does not need the Pi to keep a servo
+turning. So the station switches every output off when it starts and when it stops: `systemctl stop` or `restart`
+does not leave a servo turning. If the program is killed outright in the middle of a dispense, that servo keeps
+turning until the service has started again by itself, a few seconds later (any `station.tools` command stops it too).
 
 The scale reading before and after every dispense is saved with the dose (`weightBeforeGrams` / `weightAfterGrams`
 in the database) as a second check. The code assumes the load cell sits under the **tray the pills fall into**.
@@ -175,7 +202,7 @@ Run the station's tests any time with `npm run test:station` (laptop) or `python
 |---|---|---|
 | Dose flow (auto-dispense, "I took them", jams, time-outs, offline) | unit tests + end-to-end against the real server with pretend parts | – |
 | Vitals flow, saving to the database, alerts, touchscreen screens | unit tests + end-to-end against the real server with pretend sensors | – |
-| Servos, break-beam counting, buzzer tone, jam retries | unit tests on gpiozero's pretend pins | that the mechanism really releases one pill per count; servo speed and direction |
+| Servos, break-beam counting, buzzer tone, jam retries | unit tests on gpiozero's pretend pins and a pretend servo board that follows the PCA9685 datasheet | the real servo board's start-up; that the mechanism really releases one pill per count; servo speed and direction |
 | NAU7802 scale | unit tests against a pretend chip that follows the datasheet | the real chip's start-up; calibration with a real weight |
 | MAX32664 finger sensor | unit tests against a pretend hub using the documented commands | the real hub's timing; which firmware your board carries |
 | MAX30205 temperature | unit test of the conversion | – (two-byte read; very little to go wrong) |
@@ -183,4 +210,4 @@ Run the station's tests any time with `npm run test:station` (laptop) or `python
 | A&D cuff: the Bluetooth conversation (pairing, receiving) | unit tests against a pretend cuff and Bluetooth library | the real cuff and the Pi's Bluetooth: pairing prompt, timing |
 
 When a real part behaves differently from its pretend twin, the fix belongs in one file:
-`station/station/pi_gpio.py` (pins), `pi_i2c.py` (the three chips) or `cuff.py` (Bluetooth).
+`station/station/pi_gpio.py` (pins), `pi_i2c.py` (the four I2C chips, servo board included) or `cuff.py` (Bluetooth).
