@@ -299,7 +299,8 @@ class VitalsManager:
             self._record(session, "heartRate", at, {"type": "HEART_RATE", "value": heart, "unit": "bpm", "meta": {"confidence": confidence, "sensor": "MAX32664"}})
             self._record(session, "spo2", at, {"type": "SPO2", "value": oxygen, "unit": "%", "meta": {"sensor": "MAX32664"}})
         if skin is not None:
-            self._record(session, "temperature", at, {"type": "TEMPERATURE", "value": skin, "unit": "C", "meta": {"site": "skin", "sensor": "MAX30205"}})
+            sensor = getattr(thermometer, "name", "unknown")  # which chip measured it: MLX90632, MAX30205 or simulated
+            self._record(session, "temperature", at, {"type": "TEMPERATURE", "value": skin, "unit": "C", "meta": {"site": "skin", "sensor": sensor}})
         with self.lock:
             if thermometer is not None and skin is None:
                 session["notes"].append("Skin temperature was not recorded: the sensor did not feel any skin.")
