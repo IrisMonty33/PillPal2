@@ -1,6 +1,6 @@
 {
-  "api_url": "http://192.168.1.20:4000/api/v1",
-  "provisioning_key": "pillpal-provisioning-dev",
+  "api_url": "https://pillpal-api-k6g8.onrender.com/api/v1",
+  "provisioning_key": "Agb1HtkeeFjQYCXkvYIlcTyh9MH6Y62C233KEvz0eDc=",
 
   "hardware": "pi",
   "devices": {},
