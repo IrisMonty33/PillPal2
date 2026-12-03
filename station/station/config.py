@@ -28,7 +28,7 @@ DEFAULT_PINS = {
 
 DEFAULT_MOTOR = {
     # Which output of the PCA9685 servo board (numbered 0-15 on the board) the servo for slot 1, 2, 3, 4, 5 is plugged into.
-    "channels": [0, 1, 2, 3, 4],
+    "channels": [4, 0, 3, 2, 1],
     # "spin": turn the servo until the break beam has counted the pills (default).
     # "gate": open - wait - close, once per pill (for an iris / trapdoor mechanism).
     "mechanism": "spin",

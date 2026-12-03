@@ -16,5 +16,12 @@
     "test": "npm --prefix api test",
     "test:station": "node scripts/pillpal.mjs station-test",
     "typecheck": "npm --prefix api run typecheck && npm --prefix app run typecheck"
+  },
+  "dependencies": {
+    "expo": "^58.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
   }
 }
