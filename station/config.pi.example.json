@@ -29,7 +29,7 @@
     "servos": "0x40",
     "scale": "0x2A",
     "pulse": "0x55",
-    "temperature": "0x48"
+    "temperature": "0x3A"
   },
   "buzzer_hz": 4000,
 

@@ -3,19 +3,22 @@ The four chips on the Raspberry Pi's I2C wires (GPIO2 = SDA, GPIO3 = SCL, bus 1)
 
   NAU7802   0x2A   24-bit amplifier for the load cell (the scale)
   MAX32664  0x55   "sensor hub" that runs the MAX30101 finger sensor and works out heart rate + SpO2
-  MAX30205  0x48   skin temperature
+  MLX90632  0x3A   skin temperature, infrared (0x3B on some boards) - or a MAX30205 (contact) at 0x48
   PCA9685   0x40   the servo board: makes the pulses for the five servos (it also answers on 0x70)
 
 Standard library only: Linux lets a program talk I2C by opening /dev/i2c-1.
 
 NOT YET TRIED ON THE REAL CHIPS. The register sequences follow the manufacturers' datasheets and
-SparkFun's and Adafruit's open-source drivers for the same chips (Qwiic Scale NAU7802, Bio Sensor
-Hub, PCA9685), and tests/test_i2c.py checks them against pretend chips - but the first run on the
-Pi should go through `python3 -m station.tools check` (see docs/HARDWARE.md).
+the open-source drivers for the same chips (SparkFun's and Adafruit's for the NAU7802, the Bio
+Sensor Hub and the PCA9685; Melexis's own for the MLX90632), and tests/test_i2c.py checks them
+against pretend chips - but the first run on the Pi should go through
+`python3 -m station.tools check` (see docs/HARDWARE.md).
 """
 from __future__ import annotations
 
+import ctypes
 import json
+import math
 import os
 import threading
 import time
@@ -26,10 +29,20 @@ from .hardware import HardwareError, PulseSample
 
 
 # ============================================================================ the bus
+class _Message(ctypes.Structure):  # "struct i2c_msg" (linux/i2c.h): one write or one read
+    _fields_ = [("address", ctypes.c_uint16), ("flags", ctypes.c_uint16), ("length", ctypes.c_uint16), ("data", ctypes.c_void_p)]
+
+
+class _Exchange(ctypes.Structure):  # "struct i2c_rdwr_ioctl_data" (linux/i2c-dev.h): several of them, back to back
+    _fields_ = [("messages", ctypes.c_void_p), ("count", ctypes.c_uint32)]
+
+
 class I2CBus:
     """Raw I2C through /dev/i2c-N. One lock, so chips never talk over each other."""
 
     I2C_SLAVE = 0x0703  # "the next read/write is for this address" (linux/i2c-dev.h)
+    I2C_RDWR = 0x0707  # "do these messages back to back, and only let go of the wires after the last one"
+    READ = 0x0001  # a message with this flag reads; without it, it writes
 
     def __init__(self, number: int = 1):
         try:
@@ -75,6 +88,25 @@ class I2CBus:
 
     def write_register(self, address: int, register: int, value: int) -> None:
         self.write(address, [register, value & 0xFF])
+
+    def write_then_read(self, address: int, data, count: int) -> bytes:
+        """
+        Write `data`, then read `count` bytes, as ONE exchange: the wires are not let go of in
+        between (a "repeated start"). read_register() does let go, which most chips do not mind -
+        but the MLX90632 only answers a question that is asked this way.
+        """
+        out = (ctypes.c_uint8 * len(data))(*data)
+        back = (ctypes.c_uint8 * count)()
+        messages = (_Message * 2)(
+            _Message(address, 0, len(out), ctypes.addressof(out)),
+            _Message(address, self.READ, count, ctypes.addressof(back)),
+        )
+        with self.lock:
+            try:
+                self._ioctl(self._fd, self.I2C_RDWR, _Exchange(ctypes.addressof(messages), 2))
+            except OSError as e:
+                raise HardwareError(f"no answer from I2C address 0x{address:02X} ({e.strerror or e}) - check its wiring and power") from None
+        return bytes(back)
 
     def present(self, address: int) -> bool:
         try:
@@ -319,10 +351,168 @@ class PulseOximeter:
         self.stop()
 
 
-# ============================================================================ MAX30205 (skin temperature)
+# ============================================================================ MLX90632 (skin temperature, infrared)
+class MLX90632:
+    """
+    An infrared thermometer: it measures the heat coming off whatever is in front of its window (a
+    fingertip resting on it) and its own temperature, and the fingertip's temperature is worked
+    out from the two.
+
+    The chip measures by itself, round and round. One answer needs two measurements of half a
+    second each, so the first is there about a second after begin() and a fresh one every half
+    second after that. Its STATUS word has a "new data" bit: the chip sets it when a measurement
+    is finished, and we clear it once we have the numbers.
+
+    Those numbers are raw. Turning them into degrees takes the calibration values the factory
+    stored in the chip (read in begin()) and the formulas of its datasheet, section 11.1 - the
+    same sums as Melexis's own driver (github.com/melexis/mlx90632-library). tests/test_i2c.py
+    checks them against the worked example in the datasheet and the examples in that driver.
+
+    Everything inside the chip is a 16-bit number at a 16-bit "address", and it only answers a
+    read that follows the address without letting go of the wires: bus.write_then_read().
+    """
+
+    NAME = "MLX90632"
+    ADDRESSES = (0x3A, 0x3B)  # which of the two depends on the breakout board (it is the chip's ADDR pin)
+
+    VERSION = 0x240B  # its low byte is 5 for the generation of chip these formulas belong to
+    # calibration value: (where it is, how many 16-bit words long, the power of two the datasheet scales it by)
+    CALIBRATION = {
+        "P_R": (0x240C, 2, -8), "P_G": (0x240E, 2, -20), "P_T": (0x2410, 2, -44), "P_O": (0x2412, 2, -8),
+        "Ea": (0x2424, 2, -16), "Eb": (0x2426, 2, -8), "Fa": (0x2428, 2, -46), "Fb": (0x242A, 2, -36), "Ga": (0x242C, 2, -36),
+        "Gb": (0x242E, 1, -10), "Ka": (0x242F, 1, -10), "Ha": (0x2481, 1, -14), "Hb": (0x2482, 1, -10),
+    }
+    CONTROL, STATUS = 0x3001, 0x3FFF
+    RAM_4 = 0x4003  # the raw numbers of the two measurements are RAM_4 ... RAM_9
+    MODE, HALT, CONTINUOUS = 0x0006, 0x0000, 0x0006  # bits of CONTROL: stand still / keep measuring
+    NEW_DATA = 0x0001  # bit of STATUS
+
+    EMISSIVITY = 1.0  # how well the object radiates, 0-1. Skin is close to 1, and 1 is what Melexis's driver assumes
+    STALE_SECONDS = 3  # nothing new for this long = not used for a while, or something changed: set the chip up again
+    WAIT_SECONDS = 5  # the longest a first answer can take, even from a chip set to its slowest
+    POLL_SECONDS = 0.02
+
+    def __init__(self, bus, address: int = 0x3A):
+        self.bus, self.address, self.ready = bus, address, False
+        self.calibration: dict = {}
+        self.own_celsius: float | None = None  # the chip's own temperature at the last reading (handy when checking the wiring)
+        self._celsius: float | None = None
+        self._at = 0.0  # when the last measurement was picked up (or, before the first one, when the chip was set up)
+        self._seen: set = set()  # which of the two measurements have been made since begin()
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------ one 16-bit number in or out
+    def _problem(self, e: HardwareError) -> HardwareError:
+        return HardwareError(f"The temperature sensor (MLX90632) {'stopped answering' if self.ready else 'was not found'}: {e}")
+
+    def _get(self, where: int) -> int:
+        try:
+            b = self.bus.write_then_read(self.address, [where >> 8, where & 0xFF], 2)
+        except HardwareError as e:
+            raise self._problem(e) from None
+        return (b[0] << 8) | b[1]
+
+    def _put(self, where: int, value: int) -> None:
+        try:
+            self.bus.write(self.address, [where >> 8, where & 0xFF, value >> 8, value & 0xFF])
+        except HardwareError as e:
+            raise self._problem(e) from None
+
+    def _get_signed(self, where: int, words: int = 1) -> int:
+        """A number that can be negative. One that is two words long keeps its lower half first."""
+        value = self._get(where) if words == 1 else self._get(where) | (self._get(where + 1) << 16)
+        bits = 16 * words
+        return value - (1 << bits) if value >> (bits - 1) else value
+
+    # ------------------------------------------------------------------ setting up
+    def begin(self) -> None:
+        """Check it is the right chip, read its calibration and start its measurements afresh."""
+        with self._lock:
+            self.ready = False
+            version = self._get(self.VERSION)
+            if version & 0xFF != 5:
+                raise HardwareError(f"The chip at I2C address 0x{self.address:02X} is not an MLX90632 that PillPal can read (its version word is 0x{version:04X})")
+            control = self._get(self.CONTROL) & ~self.MODE  # only the mode bits are ours to change
+            self._put(self.CONTROL, control | self.HALT)  # the datasheet: no measuring while the calibration memory is read
+            self.calibration = {name: self._get_signed(where, words) * 2.0**power for name, (where, words, power) in self.CALIBRATION.items()}
+            self._put(self.CONTROL, control | self.CONTINUOUS)
+            self._put(self.STATUS, self._get(self.STATUS) & ~self.NEW_DATA)  # whatever it measured before now does not count
+            self._seen, self._celsius, self._at = set(), None, time.monotonic()
+            self.ready = True
+
+    # ------------------------------------------------------------------ reading
+    def read_celsius(self) -> float:
+        """The temperature of whatever is in front of the sensor, measured within the last few seconds."""
+        with self._lock:
+            if not self.ready or time.monotonic() - self._at > self.STALE_SECONDS:
+                self.begin()  # first use, or not used for a while: a clean start, so nothing that happened meanwhile matters
+            self._collect()
+            deadline = time.monotonic() + self.WAIT_SECONDS
+            while self._celsius is None:  # only after begin(): the wait for its two measurements, about a second
+                if time.monotonic() > deadline:
+                    self.ready = False
+                    raise HardwareError("The temperature sensor (MLX90632) answers but is not measuring")
+                time.sleep(self.POLL_SECONDS)
+                self._collect()
+            return self._celsius
+
+    def _collect(self) -> None:
+        """Pick up the measurement the chip has finished since we last looked - if there is one."""
+        status = self._get(self.STATUS)
+        if not status & self.NEW_DATA:
+            return
+        which = (status >> 2) & 0x1F  # the chip numbers the two measurements PillPal uses 1 and 2
+        if which not in (1, 2):
+            self.ready = False
+            raise HardwareError(f"The temperature sensor (MLX90632) is making measurement number {which} instead of its normal two - switch its power off and on")
+        self._seen.add(which)
+        self._put(self.STATUS, status & ~self.NEW_DATA)
+        raw = [self._get_signed(self.RAM_4 + i) for i in range(6)]
+        if self._get(self.STATUS) & self.NEW_DATA:
+            return  # another measurement finished while we were reading, so the six numbers may not belong together: next time
+        if self._seen == {1, 2}:  # one answer needs both measurements
+            self._celsius, self.own_celsius = self._convert(*raw)
+            self._at = time.monotonic()
+
+    def _convert(self, ram4: int, ram5: int, ram6: int, ram7: int, ram8: int, ram9: int) -> tuple:
+        """
+        Datasheet 11.1: the raw numbers -> (temperature of the object, temperature of the chip itself), in °C.
+        RAM_6 and RAM_9 come from the chip's own temperature sensor. RAM_4, 5, 7 and 8 are the infrared
+        signal, twice per measurement - averaged over both measurements, as Melexis's driver does.
+        """
+        k = self.calibration
+        try:
+            amb = (ram6 / 12) / (ram9 + k["Gb"] * ram6 / 12) * 2**19
+            own = k["P_O"] + (amb - k["P_R"]) / k["P_G"] + k["P_T"] * (amb - k["P_R"]) ** 2
+            signal = ((ram4 + ram5 + ram7 + ram8) / 4 / 12) / (ram9 + k["Ka"] * ram6 / 12) * 2**19
+            ta = (amb - k["Eb"]) / k["Ea"] + 25  # the chip's own temperature again, the way the object formula wants it
+            celsius = 25.0  # the formula needs its own answer to work, so: start from a guess and repeat - it settles at once
+            for _ in range(5):
+                sensitivity = self.EMISSIVITY * k["Fa"] * k["Ha"] * (1 + k["Ga"] * (celsius - 25) + k["Fb"] * (ta - 25))
+                celsius = math.sqrt(math.sqrt(signal / sensitivity + (ta + 273.15) ** 4)) - 273.15 - k["Hb"]
+        except (ArithmeticError, ValueError):  # a division by zero, or the root of a negative number
+            own = math.nan
+        if not -40 <= own <= 125:  # the chip itself cannot be colder or hotter than this and still work
+            self.ready = False
+            raise HardwareError("The temperature sensor (MLX90632) gave numbers that cannot be a temperature (it may have just been plugged in)")
+        return celsius, own
+
+    def close(self) -> None:
+        pass
+
+
+# ============================================================================ MAX30205 (skin temperature, by contact)
 class MAX30205:
+    """A contact thermometer: it reads its own temperature, which follows the fingertip resting on it."""
+
+    NAME = "MAX30205"
+    ADDRESSES = tuple(range(0x48, 0x50))  # which one depends on its address pads
+
     def __init__(self, bus, address: int = 0x48):
         self.bus, self.address = bus, address
+
+    def begin(self) -> None:
+        self.read_celsius()  # it needs no setting up: answering is enough
 
     def read_celsius(self) -> float:
         try:
@@ -330,6 +520,57 @@ class MAX30205:
         except HardwareError as e:
             raise HardwareError(f"The temperature sensor (MAX30205) was not found: {e}") from None
         return int.from_bytes(raw, "big", signed=True) * 0.00390625  # 1/256 of a degree per step
+
+    def close(self) -> None:
+        pass
+
+
+# ============================================================================ the thermometer, whichever chip it is
+class Thermometer:
+    """
+    The skin-temperature sensor - whichever of the two kinds PillPal knows is on the wires:
+
+        MLX90632   infrared: reads the fingertip resting on its window     0x3A or 0x3B
+        MAX30205   contact: takes the temperature of whatever touches it   0x48 (up to 0x4F)
+
+    `address` comes from config.json ("i2c" -> "temperature") and is looked at first, then the
+    other places a sensor can be - so a config.json written for one kind keeps working with the
+    other, and nobody has to know which of its two addresses their MLX90632 board uses.
+    """
+
+    def __init__(self, bus, address: int = 0x3A):
+        self.bus, self.address = bus, address
+        self.chip = None  # the MLX90632 or MAX30205 that answered
+
+    @staticmethod
+    def places(address: int) -> list:
+        """Every address a temperature sensor can be at, the one from config.json first."""
+        return list(dict.fromkeys([address, *MLX90632.ADDRESSES, MAX30205.ADDRESSES[0]]))
+
+    @property
+    def name(self) -> str:
+        return self.chip.NAME if self.chip else "not found"
+
+    def begin(self) -> None:
+        """Find the sensor. (Nothing there? read_celsius() looks again every time it is asked.)"""
+        problem = None
+        for address in self.places(self.address):
+            chip = (MAX30205 if address in MAX30205.ADDRESSES else MLX90632)(self.bus, address)
+            try:
+                chip.begin()
+            except HardwareError as e:
+                if problem is None and self.bus.present(address):
+                    problem = e  # something does answer there, but not as a sensor we can read: that is the story to tell
+                continue
+            self.chip = chip
+            return
+        *most, last = (f"0x{address:02X}" for address in self.places(self.address))
+        raise problem or HardwareError(f"The temperature sensor was not found: nothing answers at I2C address {', '.join(most)} or {last} - check its wiring and power")
+
+    def read_celsius(self) -> float:
+        if self.chip is None:
+            self.begin()
+        return self.chip.read_celsius()
 
     def close(self) -> None:
         pass

@@ -119,7 +119,7 @@ The station measures four things and posts each as its own reading:
 at = now_iso()
 post("/device/vitals", {"type": "HEART_RATE",  "value": 72,   "unit": "bpm", "recordedAt": at, "meta": {"confidence": 95}})   # finger sensor
 post("/device/vitals", {"type": "SPO2",        "value": 98,   "unit": "%",   "recordedAt": at})                               # finger sensor
-post("/device/vitals", {"type": "TEMPERATURE", "value": 33.1, "unit": "C",   "recordedAt": at, "meta": {"site": "skin"}})     # MAX30205
+post("/device/vitals", {"type": "TEMPERATURE", "value": 33.1, "unit": "C",   "recordedAt": at, "meta": {"site": "skin"}})     # MLX90632
 post("/device/vitals", {"type": "BLOOD_PRESSURE", "systolic": 118, "diastolic": 76, "pulse": 70,
                         "recordedAt": time_from_the_cuff, "meta": {"cuff": "A&D UA-651BLE"}})                              # Bluetooth cuff
 ```

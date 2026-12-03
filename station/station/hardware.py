@@ -8,7 +8,7 @@ Each part can be real ("pi"), pretend ("simulator") or not fitted ("off") - see 
                     + buzzers + vibration motor
   scale             load cell on a NAU7802 amplifier                          pi_i2c.py
   pulse_oximeter    MAX30101 + MAX32664 finger sensor (heart rate, oxygen)    pi_i2c.py
-  skin_temperature  MAX30205                                                  pi_i2c.py
+  skin_temperature  MLX90632 (infrared) - or a MAX30205 (contact)             pi_i2c.py
   blood_pressure    A&D UA-651BLE cuff over Bluetooth                         cuff.py
 
 The rest of the station only calls the methods of `Hardware` and never cares which kind it got.
@@ -150,6 +150,8 @@ class SimPulseOximeter:
 
 
 class SimTemperature:
+    name = "simulated"
+
     def begin(self) -> None:
         pass
 
@@ -399,10 +401,10 @@ def make_hardware(cfg: Config) -> Hardware:
     elif hw.modes["skin_temperature"] == "pi":
 
         def build_temperature():
-            from .pi_i2c import MAX30205
+            from .pi_i2c import Thermometer
 
-            sensor = MAX30205(bus(), cfg.address("temperature"))
-            hw.temperature = sensor
+            sensor = Thermometer(bus(), cfg.address("temperature"))
+            hw.temperature = sensor  # kept even if nothing answers now: every reading looks for it again
             sensor.read_celsius()
             return sensor
 

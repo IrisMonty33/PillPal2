@@ -32,6 +32,7 @@ from .config import PARTS, load_config
 from .hardware import BrokenMotors, HardwareError, SimMotors, make_hardware
 
 KNOWN_CHIPS = {0x2A: "NAU7802 (scale amplifier)", 0x55: "MAX32664 (finger sensor hub)", 0x57: "MAX30101 on its own (PillPal expects it behind a MAX32664 hub at 0x55)"}
+KNOWN_CHIPS.update({a: "MLX90632 (infrared temperature sensor)" for a in (0x3A, 0x3B)})
 KNOWN_CHIPS.update({a: "MAX30205 (temperature) - or another chip in the 0x48-0x4F range" for a in range(0x48, 0x50)})
 KNOWN_CHIPS.update({0x40: "PCA9685 (servo board)", 0x70: "PCA9685 again - the servo board also answers on this second address (normal)"})
 
@@ -72,6 +73,8 @@ def cmd_check(cfg, hw, args) -> int:
                 detail = f"hub firmware {hw.pulse.version()}" if hasattr(hw.pulse, "version") else "pretend finger sensor"
             elif part == "skin_temperature":
                 detail = f"{hw.temperature.read_celsius():.1f} °C"
+                chip = getattr(hw.temperature, "chip", None)  # the real sensor found on the wires (the pretend one has none)
+                detail += f"   ({chip.NAME} at I2C address 0x{chip.address:02X})" if chip else ""
             elif part == "blood_pressure":
                 status = hw.cuff.status()
                 detail = f"paired with {status['address']}" if status["paired"] else "NOT PAIRED yet -> cuff pair"
@@ -84,7 +87,7 @@ def cmd_check(cfg, hw, args) -> int:
 
 
 def cmd_i2c(cfg, hw, args) -> int:
-    from .pi_i2c import I2CBus
+    from .pi_i2c import I2CBus, Thermometer
 
     bus = I2CBus(int(cfg.i2c["bus"]))
     found = [a for a in range(0x08, 0x78) if bus.present(a)]
@@ -93,10 +96,13 @@ def cmd_i2c(cfg, hw, args) -> int:
         print(f"  0x{address:02X}  {KNOWN_CHIPS.get(address, 'unknown')}")
     if not found:
         print("  none - check the SDA (GPIO2) / SCL (GPIO3) wires, 3.3 V and ground")
-    expected = {"servo board": cfg.address("servos"), "scale": cfg.address("scale"), "finger sensor": cfg.address("pulse"), "temperature": cfg.address("temperature")}
-    for name, address in expected.items():
-        if address not in found:
-            print(f"  missing: {name} (expected at 0x{address:02X})")
+    # Where each part is expected. The temperature sensor can be at several addresses, depending on which sensor it is.
+    expected = {"servo board": [cfg.address("servos")], "scale": [cfg.address("scale")], "finger sensor": [cfg.address("pulse")],
+                "temperature": Thermometer.places(cfg.address("temperature"))}
+    for name, places in expected.items():
+        if not any(address in found for address in places):
+            *most, last = (f"0x{address:02X}" for address in places)
+            print(f"  missing: {name} (expected at {', '.join(most) + ' or ' if most else ''}{last})")
     return 0
 
 
@@ -230,10 +236,13 @@ def cmd_temp(cfg, hw, args) -> int:
         print('There is no temperature sensor ("skin_temperature" is off in config.json).')
         return 1
     try:
-        print(f"Temperature for {args.seconds:.0f} s (touch the sensor and watch it rise):")
+        print(f"Temperature for {args.seconds:.0f} s (rest a fingertip on the sensor and watch it rise):")
         for i, _ in enumerate(countdown(args.seconds)):
             if i % 5 == 0:
-                print(f"  {hw.temperature.read_celsius():.2f} °C")
+                celsius = hw.temperature.read_celsius()
+                # The infrared sensor also knows its own temperature: about the room's, whatever is in front of it.
+                own = getattr(getattr(hw.temperature, "chip", None), "own_celsius", None)
+                print(f"  {celsius:.2f} °C" + (f"   (the sensor itself: {own:.1f} °C)" if own is not None else ""))
     except HardwareError as e:
         print(f"FAILED: {e}")
         return 1
