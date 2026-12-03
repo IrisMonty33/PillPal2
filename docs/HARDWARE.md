@@ -8,7 +8,7 @@ board**, which the Pi controls over the same two I2C wires as the sensors.
  5 break beams   ───────▶┤ GPIO pins                    I2C wires     ├──▶ PCA9685 ── 5 servos (FS90R)
  buzzer, vibration ◀─────┤ (one wire each)              (SDA + SCL,   ├──▶ NAU7802 ── load cell   (scale)
                          │                               shared)      ├──▶ MAX32664 + MAX30101   (heart rate, oxygen)
-                         │                                            ├──▶ MAX30205              (skin temperature)
+                         │                                            ├──▶ MLX90632              (skin temperature, infrared)
                          │                              Bluetooth     ├ ⌁  A&D UA-651BLE         (blood pressure cuff)
  Touch Display 2 ◀───────┤ DSI ribbon                                 │
                          └────────────────────────────────────────────┘
@@ -36,9 +36,9 @@ pin, change the number in `station/config.json` under `"pins"` – nothing else.
 | Vibration motor | transistor's input | GPIO 25 | 22 | **through a transistor**, never straight from the pin |
 | MAX32664 (finger sensor) | RESET / RST | GPIO 20 | 38 | |
 | MAX32664 (finger sensor) | MFIO | GPIO 21 | 40 | |
-| PCA9685, NAU7802, MAX32664, MAX30205 | SDA | GPIO 2 | 3 | all four share these two wires |
-| PCA9685, NAU7802, MAX32664, MAX30205 | SCL | GPIO 3 | 5 | |
-| PCA9685 (its **VCC** pin), NAU7802, MAX32664, MAX30205 | power | 3.3 V | 1 or 17 | **3.3 V, not 5 V** |
+| PCA9685, NAU7802, MAX32664, MLX90632 | SDA | GPIO 2 | 3 | all four share these two wires |
+| PCA9685, NAU7802, MAX32664, MLX90632 | SCL | GPIO 3 | 5 | |
+| PCA9685 (its **VCC** pin), NAU7802, MAX32664, MLX90632 | power | 3.3 V | 1 or 17 | **3.3 V, not 5 V** |
 | everything | ground | GND | 9, 14, 20, 25, 30, 34 or 39 | |
 
 The servos are not in this table: no servo wire goes to the Pi any more. (GPIO 5, 6, 13, 19 and 26, which carried
@@ -103,7 +103,7 @@ cd ~/station
 
 | # | Command | What you should see | If not |
 |---|---|---|---|
-| 1 | `python3 -m station.tools i2c` | five lines: `0x2A NAU7802`, `0x40 PCA9685`, `0x48 MAX30205`, `0x55 MAX32664`, and `0x70 PCA9685 again` (the servo board answers on two addresses) | A missing line = that board's power, ground, SDA or SCL. `0x57` instead of `0x55` means the finger sensor is a bare MAX30101 without the MAX32664 hub – tell Alan, the driver is for the hub. A temperature board at another address (0x49…0x4F): put that under `"i2c"` → `"temperature"`. |
+| 1 | `python3 -m station.tools i2c` | five lines: `0x2A NAU7802`, `0x3A MLX90632` (`0x3B` on some boards), `0x40 PCA9685`, `0x55 MAX32664`, and `0x70 PCA9685 again` (the servo board answers on two addresses) | A missing line = that board's power, ground, SDA or SCL. `0x57` instead of `0x55` means the finger sensor is a bare MAX30101 without the MAX32664 hub – tell Alan, the driver is for the hub. The temperature sensor needs no setting: the station looks for an MLX90632 at `0x3A` and `0x3B` and for a MAX30205 at `0x48` by itself. Only a MAX30205 at another address (0x49…0x4F) has to be put under `"i2c"` → `"temperature"`. |
 | 2 | `python3 -m station.tools motor 1` (then 2…5) | that slot's servo turns for one second, then stops completely | `was not found`: the servo board's four wires to the Pi (step 1). Nothing moves: the UBEC on the board's screw terminal (rule 1), or the servo's plug is the wrong way round. Nothing moves or another slot's servo turns: the plug sits in a different output than `"motor"` → `"channels"` says. Wrong way round: set that slot to `true` in `"motor"` → `"reverse"`. Creeps when it should be still: it should not (the pulses stop entirely) – check the wiring. |
 | 3 | `python3 -m station.tools beams` | each slot shows `clear 0`; pass a finger through a beam and it flips to `BLOCKED` and its count goes up by one | All `BLOCKED` at rest: the emitter is not lit/aimed, or your receivers work the other way round → `"beam_active_low": false`. Counts by 2 per pass: raise `"min_gap_ms"`. |
 | 4 | `python3 -m station.tools dispense 1` (load a few pills first) | `Done: the break beam counted 1 pill(s).` | `no pill detected (jam or empty)`: the pill did not pass the beam – mechanics, direction, or `"speed"`. Counted 2: slow it down (`"speed": 0.3`). |
@@ -111,7 +111,7 @@ cd ~/station
 | 6 | `python3 -m station.tools scale tare` then `python3 -m station.tools scale calibrate 100` | follow the prompts (empty tray, then a known weight – a 100 g weight, or anything you have weighed on a kitchen scale) | `was not found`: wiring. `hardly changed`: the load cell's four wires. |
 | 7 | `python3 -m station.tools scale` | the weight in grams, steady, changing when you add something | Jumps around: mechanical – the load cell must be fixed at one end and loaded at the other. |
 | 8 | `python3 -m station.tools finger` | after a few seconds with a fingertip on the sensor: `status 3`, confidence rising to 80–100, a plausible heart rate and 95–100 % oxygen | `started in mode 0x08`: MFIO or RESET wire. Always `status 0`: finger must cover the sensor window; shade it from bright light. |
-| 9 | `python3 -m station.tools temp` | a temperature that climbs toward 30–35 °C while you touch the sensor | `was not found`: wiring or address (step 1). |
+| 9 | `python3 -m station.tools temp` | two numbers per line. The first is what the sensor is looking at: about room temperature with nothing in front of it, around 28–35 °C a second or two after a fingertip comes to rest on it. The second (`the sensor itself`) stays near room temperature | `was not found`: wiring (step 1). `is not an MLX90632`: another chip answers at its address. `not measuring` or `cannot be a temperature`: switch the sensor's power off and on, then tell Alan what the line says. The first number hardly moves with a finger on it: something covers the sensor's window. |
 | 10 | `python3 -m station.tools cuff pair` | hold the cuff's START button until it shows **Pr** → `Blood pressure cuff paired` | See [The cuff](#the-blood-pressure-cuff). |
 | 11 | `python3 -m station.tools cuff listen` | take a measurement; when the cuff finishes: `READING 118/76 mmHg pulse 70 …` | See [The cuff](#the-blood-pressure-cuff). |
 | 12 | `python3 -m station.tools check` | every line says `OK` | The line that does not says why. |
@@ -168,7 +168,7 @@ Things only the real mechanism can answer – please tell Alan so the code can f
 | Reading | Part | How it is taken |
 |---|---|---|
 | Heart rate, blood oxygen | MAX30101 + MAX32664 | "Check vitals" → rest a fingertip on the sensor for about 10–20 s. The station waits for 20 good samples (confidence ≥ 80) and saves the median. |
-| Skin temperature | MAX30205 | measured during the same step, so **mount it right beside the finger sensor** where the same hand rests on it. Below 27 °C it is treated as "nobody is touching it" and nothing is saved. |
+| Skin temperature | MLX90632 (infrared) | measured during the same step, so **mount it right beside the finger sensor** where another finger of the same hand rests on its window. It reads the heat coming off whatever is in front of it, once a second, and the last three readings are averaged. Below 27 °C it is treated as "nobody is there" and nothing is saved. |
 | Blood pressure, pulse | A&D UA-651BLE | press START on the cuff. When it finishes, the reading travels to the Pi by Bluetooth on its own – during "Check vitals" or at any other time. |
 
 Every reading goes to the server (`POST /device/vitals`) → the database → the phone app (Home and Reports), and the
@@ -178,6 +178,12 @@ server alerts the user and caregivers. Without a connection, readings wait on th
 **Skin temperature is not body temperature.** A fingertip is normally 5–10 °C cooler than a thermometer under the
 tongue, and it changes with the room. That is why it is labelled "skin" everywhere and only a clearly hot reading
 (38 °C or more) raises an alert.
+
+**The MLX90632 sees, it does not feel.** It measures whatever is in front of its window – a fingertip, or with
+nothing there the ceiling – so keep the window clean and uncovered, and do not mount it where a lamp or sunlight
+shines into it. Its datasheet describes it as a non-contact sensor that is most accurate once its own temperature
+has settled, so a reading taken the moment a warm hand arrives can be a little off. (A MAX30205 contact sensor at
+`0x48`, which the first version was written for, still works: the station uses whichever of the two it finds.)
 
 ### The blood pressure cuff
 
@@ -205,6 +211,7 @@ Run the station's tests any time with `npm run test:station` (laptop) or `python
 | Servos, break-beam counting, buzzer tone, jam retries | unit tests on gpiozero's pretend pins and a pretend servo board that follows the PCA9685 datasheet | the real servo board's start-up; that the mechanism really releases one pill per count; servo speed and direction |
 | NAU7802 scale | unit tests against a pretend chip that follows the datasheet | the real chip's start-up; calibration with a real weight |
 | MAX32664 finger sensor | unit tests against a pretend hub using the documented commands | the real hub's timing; which firmware your board carries |
+| MLX90632 temperature | unit tests against a pretend chip that follows the datasheet; the sums are checked against the worked example in the datasheet and the examples in Melexis's own driver | the real chip: that it answers the way the datasheet says, its timing, and what a fingertip on its window reads |
 | MAX30205 temperature | unit test of the conversion | – (two-byte read; very little to go wrong) |
 | A&D cuff: decoding the readings | unit tests with byte-exact examples | – |
 | A&D cuff: the Bluetooth conversation (pairing, receiving) | unit tests against a pretend cuff and Bluetooth library | the real cuff and the Pi's Bluetooth: pairing prompt, timing |

@@ -50,6 +50,8 @@ class ScriptedPulse:
 
 
 class FakeThermometer:
+    name = "MLX90632"
+
     def __init__(self, celsius=33.14):
         self.celsius = celsius
 
@@ -140,7 +142,7 @@ class FullCheck(VitalsCase):
         heart, oxygen, temperature, pressure = (self.api.of(k)[0] for k in ("HEART_RATE", "SPO2", "TEMPERATURE", "BLOOD_PRESSURE"))
         self.assertEqual((heart["value"], heart["unit"], heart["meta"]["confidence"]), (72, "bpm", 95))
         self.assertEqual((oxygen["value"], oxygen["unit"]), (98, "%"))
-        self.assertEqual((temperature["value"], temperature["unit"], temperature["meta"]["site"]), (33.1, "C", "skin"))
+        self.assertEqual((temperature["value"], temperature["unit"], temperature["meta"]), (33.1, "C", {"site": "skin", "sensor": "MLX90632"}))
         self.assertEqual(len({heart["recordedAt"], oxygen["recordedAt"], temperature["recordedAt"]}), 1)  # one moment = one card in the app
         self.assertEqual((pressure["systolic"], pressure["diastolic"], pressure["pulse"]), (118, 76, 70))
         self.assertEqual(pressure["recordedAt"], taken.strftime("%Y-%m-%dT%H:%M:%S.000Z"))  # the cuff's own time

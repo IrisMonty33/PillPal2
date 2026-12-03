@@ -13,8 +13,8 @@
     "beams": [17, 27, 22, 23, 24],
     "buzzers": [18],
     "vibration": 25,
-    "pulse_reset": 20,
-    "pulse_mfio": 21
+    "pulse_reset": 4,
+    "pulse_mfio": 5
   },
   "motor": {
     "channels": [0, 1, 2, 3, 4],
@@ -29,7 +29,7 @@
     "servos": "0x40",
     "scale": "0x2A",
     "pulse": "0x55",
-    "temperature": "0x48"
+    "temperature": "0x3A"
   },
   "buzzer_hz": 4000,
 
