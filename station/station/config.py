@@ -25,6 +25,8 @@ DEFAULT_PINS = {
     "pulse_reset": 20,  # MAX32664 RESET pin
     "pulse_mfio": 21,  # MAX32664 MFIO pin
     "solenoid": 18,    # Solenoid pin 16
+    "pulse_reset": 4,  # MAX32664 RESET pin
+    "pulse_mfio": 5,  # MAX32664 MFIO pin
 }
 
 DEFAULT_MOTOR = {
@@ -49,7 +51,9 @@ DEFAULT_I2C = {
     "servos": "0x40",  # PCA9685 servo board (0x40 unless its address pads have been soldered)
     "scale": "0x2A",  # NAU7802
     "pulse": "0x55",  # MAX32664
-    "temperature": "0x48",  # MAX30205 (0x48-0x4F depending on its address pads)
+    # MLX90632 infrared sensor: 0x3A, or 0x3B on some boards - the station looks at both, and for a MAX30205 at 0x48.
+    # Only a sensor somewhere else (a MAX30205 at 0x49-0x4F) has to be written here.
+    "temperature": "0x3A",
 }
 
 
