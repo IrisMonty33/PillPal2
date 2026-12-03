@@ -20,15 +20,18 @@ MODES = ("simulator", "pi", "off")
 # The servos are not in this list: they plug into the PCA9685 servo board ("channels" below).
 DEFAULT_PINS = {
     "beams": [17, 27, 22, 23, 24],  # break-beam receiver for slot 1, 2, 3, 4, 5
-    "buzzers": [18],  # one or two piezo buzzers
+    "buzzers": [12],  # one or two piezo buzzers
     "vibration": 25,  # vibration motor (through a transistor!). null = not fitted
+    "pulse_reset": 20,  # MAX32664 RESET pin
+    "pulse_mfio": 21,  # MAX32664 MFIO pin
+    "solenoid": 18,    # Solenoid pin 16
     "pulse_reset": 4,  # MAX32664 RESET pin
     "pulse_mfio": 5,  # MAX32664 MFIO pin
 }
 
 DEFAULT_MOTOR = {
     # Which output of the PCA9685 servo board (numbered 0-15 on the board) the servo for slot 1, 2, 3, 4, 5 is plugged into.
-    "channels": [0, 1, 2, 3, 4],
+    "channels": [4, 0, 3, 2, 1],
     # "spin": turn the servo until the break beam has counted the pills (default).
     # "gate": open - wait - close, once per pill (for an iris / trapdoor mechanism).
     "mechanism": "spin",
@@ -40,6 +43,7 @@ DEFAULT_MOTOR = {
     "gate_open_seconds": 0.35,
     "gate_hold_seconds": 1.0,
     "gate_close_seconds": 0.35,
+    "solenoid_seconds": 1.5,
 }
 
 DEFAULT_I2C = {
