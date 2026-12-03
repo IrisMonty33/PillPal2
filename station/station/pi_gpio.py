@@ -94,6 +94,11 @@ class PiMotors:
             beam.when_activated = counter.hit
             self.beams[slot], self.counters[slot] = beam, counter
 
+        # Door solenoid: energised = door released. Off at start, and it stays off unless a pill was dispensed.
+        solenoid_pin = pins.get("solenoid")
+        self.solenoid = gz.DigitalOutputDevice(solenoid_pin, initial_value=False) if solenoid_pin is not None else None
+        self._solenoid_timer: threading.Timer | None = None
+
     # ------------------------------------------------------------------ one motor
     def _run(self, slot: int, direction: int) -> None:
         """direction +1 = the way that releases pills, -1 = backwards."""
@@ -106,6 +111,21 @@ class PiMotors:
 
     def _stop(self, slot: int) -> None:
         self.board.off(self.channels[slot])  # no pulses at all: a continuous servo then stops dead
+
+    def release_door(self) -> None:
+        """Energise the door solenoid for `solenoid_seconds`, then let go (a solenoid must not be held on for long: it heats up)."""
+        if self.solenoid is None:
+            return
+        seconds = float(self.motor.get("solenoid_seconds", 1.5))
+        with self._lock:
+            if self._closed:
+                return
+            if self._solenoid_timer:
+                self._solenoid_timer.cancel()  # a second release extends the first instead of stacking
+            self.solenoid.on()
+            self._solenoid_timer = threading.Timer(seconds, self.solenoid.off)
+            self._solenoid_timer.daemon = True
+            self._solenoid_timer.start()
 
     def _check(self, slot: int) -> None:
         if slot not in self.channels:
@@ -134,6 +154,10 @@ class PiMotors:
             raise
         finally:
             counter.active = False
+
+        if counter.count > 0:  # only open the door when a pill really fell
+            self.release_door()
+
         return counter.count
 
     def _spin(self, slot: int, quantity: int, timeout_s: float) -> None:
@@ -178,6 +202,9 @@ class PiMotors:
             time.sleep(closing)
             self._stop(slot)
         if counter.count < quantity:
+            self._run(slot, -1)
+            time.sleep(closing)
+            self._stop(slot)
             raise HardwareError(f"Slot {slot}: no pill detected (jam or empty)", counted=counter.count)
 
     def test_slot(self, slot: int) -> None:
@@ -200,6 +227,10 @@ class PiMotors:
                 self._closed = True
                 self.board.all_off()  # left alone, the servo board would go on pulsing after this program has gone
         finally:
+            if self._solenoid_timer:
+                self._solenoid_timer.cancel()
+            if self.solenoid:
+                self.solenoid.close()  # gpiozero releases the pin, so the solenoid drops out
             for beam in self.beams.values():
                 beam.close()
 
